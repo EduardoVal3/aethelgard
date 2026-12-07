@@ -10,8 +10,8 @@ Todo lo que nombramos nosotros va en español: variables, funciones, clases, DTO
 
 1. Los identificadores no llevan tildes ni ñ (`exploracion`, `contrasena`); los comentarios y textos de UI sí.
 2. Variables y funciones en `camelCase`, clases en `PascalCase`, constantes en `MAYUSCULAS_CON_GUION_BAJO`, archivos en `kebab-case` con el sufijo del framework (`captura.service.ts`).
-3. Estados y valores de enumeración en español y mayúsculas (`ACTIVO`, `CAPTURADO`).
-4. Rutas REST en español, sin tildes: `/api/exploracion`, `/api/encuentros/{id}/capturar`.
+3. Estados y valores de enumeración en español y mayúsculas (`EN_CURSO`, `CAPTURADO`, `VICTORIA`, `DERROTA`, `HUIDO`).
+4. Rutas REST en español, sin tildes: `/api/exploracion`, `/api/combate/capturar` (y alias `/api/encuentros/{id}/capturar`).
 5. Modelos de Prisma en `PascalCase` español, con `@@map` a tablas en minúsculas (`Especie` → `especie`).
 6. Los comentarios explican el porqué, no repiten el código. El código debe ser autodocumentado.
 7. Hooks propios de React: `use` + nombre en español (`useSesion`), porque `use` lo impone React.
@@ -54,10 +54,10 @@ El profesor exige evidenciar la evolución progresiva. El historial debe refleja
 1. **Prohibido commitear en `main` o `master`.** El único commit permitido en `main` es el raíz que crea el repositorio (README inicial desde GitHub); desde ahí, todo entra por Pull Request.
 2. **Una rama por fase, entregable o característica:** `<tipo>/fase-NN-nombre`, con tipos `funcionalidad`, `correccion`, `documentacion`, `configuracion` y `pruebas`. Las fases L y XL se dividen en sub-ramas (`fase-07a-combate`).
 3. **Flujo de ramas:** `main` (solo recibe PR de cierre de avance, con tag), `desarrollo` (integración) y las ramas de fase.
-4. **Commits pequeños, descriptivos y frecuentes:** un commit por tarea; si una tarea toca más de unos 10 archivos o mezcla temas, se divide. Formato: `tipo(alcance): descripción en español` (por ejemplo `funcionalidad(exploracion): agrega selector ponderado con generador inyectable`).
+4. **Commits pequeños, descriptivos y frecuentes:** un commit por cada subtarea lógica; si una tarea toca más de unos 10 archivos o mezcla temas, se divide. Formato: `tipo(alcance): descripción en español` (por ejemplo `funcionalidad(exploracion): agrega selector ponderado con generador inyectable`).
 5. **Los PR se integran con "merge commit"**, nunca con squash, para conservar los commits individuales como evidencia.
 6. **Historial honesto:** no se alteran fechas (`--date`, `GIT_AUTHOR_DATE`), no se usa `push --force` ni `rebase -i` sobre ramas ya subidas, y no se reescribe historia para aparentar días que no ocurrieron.
-7. **Tags:** `version-0.0.0`, `avance-1` … `avance-5`, `version-1.0.0`.
+7. **Tags:** `version-0.0.0`, `avance-1` … `avance-4`, `version-1.0.0`, `version-1.0.1`.
 
 ```bash
 git switch desarrollo && git pull
@@ -83,7 +83,7 @@ fi
 # .githooks/commit-msg: exige el formato tipo(alcance): descripción
 mensaje=$(head -n 1 "$1")
 case "$mensaje" in Merge*) exit 0 ;; esac
-if ! echo "$mensaje" | grep -Eq '^(funcionalidad|correccion|documentacion|configuracion|pruebas|refactorizacion)(\([a-z0-9-]+\))?: .{10,}'; then
+if ! echo "$mensaje" | grep -Eq '^(funcionalidad|correccion|documentacion|configuracion|pruebas|refactorizacion|diseno)(\([a-z0-9-]+\))?: .{10,}'; then
   echo "Mensaje inválido. Formato: tipo(alcance): descripción en español (mínimo 10 caracteres)"
   exit 1
 fi
@@ -95,14 +95,14 @@ fi
 
 ---
 
-## 2. Reglas transversales de diseño
+## 3. Reglas transversales de diseño
 
-Van en `docs/reglas-de-trabajo.md` junto con R1 y R2.
+Aplica en todo el proyecto junto con R1 y R2:
 
 1. Toda regla del juego vive en el servidor; el front solo muestra el estado que el servidor le devuelve (A-8, S-6).
 2. El `personajeId` sale siempre del JWT, nunca del body ni de la URL (S-1).
 3. Toda aleatoriedad pasa por un `GeneradorAleatorio` inyectable, para poder probar con valores fijos.
 4. Las probabilidades, pesos, requisitos y precios son datos en BD (seed), no constantes en el código (CFG).
-5. El contrato de la API (`docs/contrato-api.md`) se escribe antes que el código; la API simulada y el Back-End lo implementan igual.
-6. Todo código simulado lleva `// SIMULADO: eliminar en Fase 8`.
+5. El contrato de la API (`docs/contrato-api.md`) rige al servidor NestJS y al cliente HTTP único `apiHttp.ts` *(nota histórica: en Fases 2–7 existió una API simulada temporal bajo este mismo contrato, eliminada definitivamente en Fase 8)*.
+6. *(Histórico Fases 2–7)* Todo código temporal de prototipo llevó `// SIMULADO: eliminar en Fase 8` y fue retirado por completo antes del cierre de la integración.
 7. Las fórmulas viven en `docs/reglas-juego.md` y cada una tiene su prueba unitaria; si el documento y el código difieren, gana el documento y se corrige el código.
