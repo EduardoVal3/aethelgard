@@ -15,6 +15,8 @@ export const ELEMENTOS = [
   'fuego',
   'agua',
   'natura',
+  'hielo',
+  'rayo',
   'sombra',
   'luz',
 ] as const;
@@ -24,8 +26,8 @@ export type Elemento = (typeof ELEMENTOS)[number];
 export type EtiquetaEfectividad = 'VENTAJA' | 'NEUTRAL' | 'DESVENTAJA';
 
 /**
- * Matriz inmutable de afinidades elementales (§3.1).
- * Fila = atacante; Columna = defensor.
+ * Matriz inmutable 8x8 de afinidades elementales (§3.1, Subfase 10w).
+ * Fila = elemento del ataque; Columna = afinidad defensora.
  * Valores: ventaja 1.5x, desventaja 0.75x, neutral 1.0x.
  */
 const MATRIZ_AFINIDADES_BASE: Record<Elemento, Record<Elemento, number>> = {
@@ -34,6 +36,8 @@ const MATRIZ_AFINIDADES_BASE: Record<Elemento, Record<Elemento, number>> = {
     fuego: 1.0,
     agua: 1.0,
     natura: 1.0,
+    hielo: 1.0,
+    rayo: 1.0,
     sombra: 1.0,
     luz: 1.0,
   },
@@ -42,6 +46,8 @@ const MATRIZ_AFINIDADES_BASE: Record<Elemento, Record<Elemento, number>> = {
     fuego: 0.75,
     agua: 0.75,
     natura: 1.5,
+    hielo: 1.5,
+    rayo: 1.0,
     sombra: 1.0,
     luz: 1.0,
   },
@@ -50,6 +56,8 @@ const MATRIZ_AFINIDADES_BASE: Record<Elemento, Record<Elemento, number>> = {
     fuego: 1.5,
     agua: 0.75,
     natura: 0.75,
+    hielo: 1.0,
+    rayo: 1.0,
     sombra: 1.0,
     luz: 1.0,
   },
@@ -58,6 +66,28 @@ const MATRIZ_AFINIDADES_BASE: Record<Elemento, Record<Elemento, number>> = {
     fuego: 0.75,
     agua: 1.5,
     natura: 0.75,
+    hielo: 1.0,
+    rayo: 1.5,
+    sombra: 1.0,
+    luz: 1.0,
+  },
+  hielo: {
+    fisico: 1.0,
+    fuego: 0.75,
+    agua: 0.75,
+    natura: 1.5,
+    hielo: 0.75,
+    rayo: 1.5,
+    sombra: 1.0,
+    luz: 1.0,
+  },
+  rayo: {
+    fisico: 1.0,
+    fuego: 1.0,
+    agua: 1.5,
+    natura: 0.75,
+    hielo: 1.5,
+    rayo: 0.75,
     sombra: 1.0,
     luz: 1.0,
   },
@@ -66,6 +96,8 @@ const MATRIZ_AFINIDADES_BASE: Record<Elemento, Record<Elemento, number>> = {
     fuego: 1.0,
     agua: 1.0,
     natura: 1.0,
+    hielo: 1.0,
+    rayo: 1.0,
     sombra: 0.75,
     luz: 1.5,
   },
@@ -74,6 +106,8 @@ const MATRIZ_AFINIDADES_BASE: Record<Elemento, Record<Elemento, number>> = {
     fuego: 1.0,
     agua: 1.0,
     natura: 1.0,
+    hielo: 1.0,
+    rayo: 1.0,
     sombra: 1.5,
     luz: 0.75,
   },
@@ -92,12 +126,7 @@ export const TABLA_AFINIDADES: Readonly<
   Record<Elemento, Readonly<Record<Elemento, number>>>
 > = congelarMatriz(MATRIZ_AFINIDADES_BASE);
 
-/**
- * Obtiene el multiplicador de afinidad entre el elemento atacante y el defensor.
- * Si alguno es desconocido o nulo, asume neutralidad (1.0).
- */
-// simplificacion: elemento no reconocido o indefinido asume factor neutro 1.0 por compatibilidad con datos legados y mocks.
-export function multiplicadorAfinidad(
+function multiplicadorSimple(
   atacante?: string | null,
   defensor?: string | null,
 ): number {
@@ -105,6 +134,28 @@ export function multiplicadorAfinidad(
   const fila = (TABLA_AFINIDADES as Record<string, Record<string, number>>)[atacante];
   if (!fila) return 1.0;
   return fila[defensor] ?? 1.0;
+}
+
+/**
+ * Obtiene el multiplicador de afinidad entre el elemento del ataque y una o dos afinidades defensoras.
+ * Si hay doble afinidad: 1.5 x 1.5 = 2.25, 0.75 x 0.75 = 0.5625, y 1.5 x 0.75 se cancelan a 1.0 (neutral).
+ * Si algún elemento es desconocido o nulo, asume neutralidad (1.0).
+ */
+// simplificacion: elemento no reconocido o indefinido asume factor neutro 1.0 por compatibilidad con datos legados y mocks; ventaja+resistencia en doble afinidad se cancelan exactamente a 1.0 para evitar un 1.125 ambiguo.
+export function multiplicadorAfinidad(
+  atacante?: string | null,
+  defensor?: string | null,
+  defensorSecundario?: string | null,
+): number {
+  const m1 = multiplicadorSimple(atacante, defensor);
+  if (!defensorSecundario || defensorSecundario === defensor) {
+    return m1;
+  }
+  const m2 = multiplicadorSimple(atacante, defensorSecundario);
+  if ((m1 > 1.0 && m2 < 1.0) || (m1 < 1.0 && m2 > 1.0)) {
+    return 1.0;
+  }
+  return m1 * m2;
 }
 
 /**
@@ -157,8 +208,13 @@ export function calcularDanoElemental(
   factorVariacion: number = 1.0,
   elementoAtacante?: Elemento | string | null,
   elementoDefensor?: Elemento | string | null,
+  elementoDefensorSecundario?: Elemento | string | null,
 ): number {
-  const m = multiplicadorAfinidad(elementoAtacante, elementoDefensor);
+  const m = multiplicadorAfinidad(
+    elementoAtacante,
+    elementoDefensor,
+    elementoDefensorSecundario,
+  );
   return calcularDano(ataque, defensa, poder, nivel, factorVariacion * m);
 }
 
@@ -169,8 +225,14 @@ export function calcularDanoElemental(
 export const CODIGOS_ESTADO = [
   'QUEMADURA',
   'VENENO',
+  'SANGRADO',
+  'MALDICION',
   'ESCARCHA',
   'PARALISIS',
+  'ATURDIMIENTO',
+  'ENREDO',
+  'MIEDO',
+  'CEGUERA',
   'PETRIFICACION',
   'BASTION',
 ] as const;
@@ -186,7 +248,7 @@ export interface DefinicionEstado {
 }
 
 /**
- * Catálogo inmutable de los 6 estados autoritativos del sistema (§3.3).
+ * Catálogo inmutable de los 12 estados autoritativos del sistema (§3.3, Subfase 10z).
  */
 export const CATALOGO_ESTADOS: Readonly<
   Record<CodigoEstado, Readonly<DefinicionEstado>>
@@ -205,6 +267,20 @@ export const CATALOGO_ESTADOS: Readonly<
     aplicaSobre: 'OBJETIVO',
     esBeneficioso: false,
   }),
+  SANGRADO: Object.freeze({
+    codigo: 'SANGRADO',
+    nombre: 'Sangrado',
+    duracionBase: 3,
+    aplicaSobre: 'OBJETIVO',
+    esBeneficioso: false,
+  }),
+  MALDICION: Object.freeze({
+    codigo: 'MALDICION',
+    nombre: 'Maldición',
+    duracionBase: 3,
+    aplicaSobre: 'OBJETIVO',
+    esBeneficioso: false,
+  }),
   ESCARCHA: Object.freeze({
     codigo: 'ESCARCHA',
     nombre: 'Escarcha',
@@ -216,6 +292,34 @@ export const CATALOGO_ESTADOS: Readonly<
     codigo: 'PARALISIS',
     nombre: 'Parálisis',
     duracionBase: 3,
+    aplicaSobre: 'OBJETIVO',
+    esBeneficioso: false,
+  }),
+  ATURDIMIENTO: Object.freeze({
+    codigo: 'ATURDIMIENTO',
+    nombre: 'Aturdimiento',
+    duracionBase: 2,
+    aplicaSobre: 'OBJETIVO',
+    esBeneficioso: false,
+  }),
+  ENREDO: Object.freeze({
+    codigo: 'ENREDO',
+    nombre: 'Enredo',
+    duracionBase: 2,
+    aplicaSobre: 'OBJETIVO',
+    esBeneficioso: false,
+  }),
+  MIEDO: Object.freeze({
+    codigo: 'MIEDO',
+    nombre: 'Miedo',
+    duracionBase: 2,
+    aplicaSobre: 'OBJETIVO',
+    esBeneficioso: false,
+  }),
+  CEGUERA: Object.freeze({
+    codigo: 'CEGUERA',
+    nombre: 'Ceguera',
+    duracionBase: 2,
     aplicaSobre: 'OBJETIVO',
     esBeneficioso: false,
   }),
@@ -236,8 +340,8 @@ export const CATALOGO_ESTADOS: Readonly<
 });
 
 /**
- * Mapeo de claves de efecto existentes en Movimiento/BESTIARIO hacia estados autoritativos.
- * simplificacion: Mapeo O(1) con tabla inmutable exhaustiva para los 41 efectos de estado del bestiario de BD.
+ * Mapeo temático y mecánicamente congruente de efectos del BESTIARIO hacia los 12 estados autoritativos.
+ * simplificacion: Mapeo O(1) con tabla inmutable exhaustiva; los efectos instantáneos (CRITICO, EJECUCION, DISTANCIA, etc.) se aplican directamente en resolverRonda.
  */
 export const EFECTO_A_ESTADO: Readonly<Record<string, CodigoEstado>> = Object.freeze({
   // Quemadura y DoT ígneo
@@ -250,37 +354,48 @@ export const EFECTO_A_ESTADO: Readonly<Record<string, CodigoEstado>> = Object.fr
   DEVASTACION_LEGENDARIA: 'QUEMADURA',
   CALAMIDAD: 'QUEMADURA',
 
-  // Veneno, DoT tóxico y sangrado
+  // Veneno estrictamente tóxico (nunca zarpazos ni maldiciones)
   VENENO: 'VENENO',
   VENENO_GRAVE: 'VENENO',
-  DESGARRO: 'VENENO',
-  HERIDA: 'VENENO',
-  CONDENA: 'VENENO',
 
-  // Escarcha, congelación y ralentización
+  // Sangrado por desgarros y heridas profundas
+  DESGARRO: 'SANGRADO',
+  HERIDA: 'SANGRADO',
+
+  // Maldición y condena sombría
+  CONDENA: 'MALDICION',
+
+  // Escarcha, congelación y ralentización gélida
   ENFRIAMIENTO: 'ESCARCHA',
   CONGELACION: 'ESCARCHA',
   LENTITUD: 'ESCARCHA',
   MAREJADA: 'ESCARCHA',
 
-  // Parálisis, aturdimiento y control de turno
+  // Parálisis estrictamente eléctrica / choque relámpago
   PARALISIS: 'PARALISIS',
-  STUN: 'PARALISIS',
   ATURDIMIENTO: 'PARALISIS',
-  ENREDO: 'PARALISIS',
-  MIEDO: 'PARALISIS',
-  TERROR: 'PARALISIS',
-  CONFUSION: 'PARALISIS',
-  CEGUERA: 'PARALISIS',
   SOBRECARGA_LEGENDARIA: 'PARALISIS',
-  DISTANCIA: 'PARALISIS',
+
+  // Aturdimiento por impactos contundentes y aplastamiento físico
+  STUN: 'ATURDIMIENTO',
+
+  // Enredo por telarañas y constricción
+  ENREDO: 'ENREDO',
+
+  // Miedo y terror psíquico / bramidos
+  MIEDO: 'MIEDO',
+  TERROR: 'MIEDO',
+
+  // Ceguera y confusión sensorial
+  CEGUERA: 'CEGUERA',
+  CONFUSION: 'CEGUERA',
 
   // Petrificación y sacudidas telúricas
   PETRIFICACION: 'PETRIFICACION',
   PETRIFICACION_LEVE: 'PETRIFICACION',
   SISMICO: 'PETRIFICACION',
 
-  // Bastión, escudos y evasión protectora
+  // Bastión, escudos y posturas protectoras
   BASTION: 'BASTION',
   BARRERA: 'BASTION',
   FORTALEZA: 'BASTION',
@@ -292,6 +407,15 @@ export const EFECTO_A_ESTADO: Readonly<Record<string, CodigoEstado>> = Object.fr
   DEF_UP: 'BASTION',
   EVASION_UP: 'BASTION',
 });
+
+const ESTADOS_CONTROL_CON_INMUNIDAD: ReadonlySet<CodigoEstado> = new Set([
+  'PARALISIS',
+  'PETRIFICACION',
+  'ATURDIMIENTO',
+  'ENREDO',
+  'MIEDO',
+  'CEGUERA',
+]);
 
 export interface EstadoActivo {
   codigo: CodigoEstado;
@@ -463,25 +587,30 @@ export function defensaEfectiva(
 }
 
 /**
- * Calcula la velocidad efectiva considerando estados como ESCARCHA (§3.3).
+ * Calcula la velocidad efectiva considerando estados que ralentizan como ESCARCHA o ENREDO (§3.3).
  */
 export function velocidadEfectiva(
   velocidadBase: number,
   estados: EstadoActivo[],
 ): number {
-  const tieneEscarcha = estados.some((e) => e.codigo === 'ESCARCHA');
-  if (tieneEscarcha) {
+  const ralentizada = estados.some(
+    (e) => e.codigo === 'ESCARCHA' || e.codigo === 'ENREDO',
+  );
+  if (ralentizada) {
     return Math.max(1, Math.floor(0.5 * velocidadBase));
   }
   return velocidadBase;
 }
 
 /**
- * Calcula el daño DoT por ronda de un estado activo (§3.3).
+ * Calcula el daño DoT por ronda de un estado activo (§3.3, Subfase 10z).
  */
 export function calcularDot(codigo: CodigoEstado, hpMaximo: number): number {
   if (codigo === 'QUEMADURA') {
     return Math.max(1, Math.floor(0.08 * hpMaximo));
+  }
+  if (codigo === 'SANGRADO' || codigo === 'MALDICION') {
+    return Math.max(1, Math.floor(0.07 * hpMaximo));
   }
   if (codigo === 'VENENO') {
     return Math.max(1, Math.floor(0.06 * hpMaximo));
@@ -671,6 +800,7 @@ export interface MovimientoCombatiente {
   tipoAccion: string;
   slot?: number;
   efecto?: string | null;
+  elemento?: string | null;
 }
 
 export interface Combatiente {
@@ -683,6 +813,7 @@ export interface Combatiente {
   hpActual: number;
   hpMaximo: number;
   elemento?: string | null;
+  elementoSecundario?: string | null;
   movimientos: MovimientoCombatiente[];
 }
 
@@ -698,26 +829,32 @@ export function construirCombatiente(criatura: any, defectoNombre: string): Comb
     hpActual: criatura?.hpActual ?? 10,
     hpMaximo: criatura?.hpMaximo ?? 10,
     elemento: criatura?.especie?.elemento ?? 'fisico',
+    elementoSecundario: criatura?.especie?.elementoSecundario ?? null,
     movimientos: movimientos.map((m: any) => ({
       nombre: m.nombre,
       poder: m.poder ?? 10,
       tipoAccion: m.tipoAccion ?? 'Ataque melé',
       slot: m.slot,
       efecto: m.efecto,
+      elemento: m.elemento ?? null,
     })),
   };
 }
 
 export interface AccionResultado {
   movimiento: string;
+  elementoMovimiento?: string;
   danoCausado: number;
   hpRestanteRival: number;
+  hpRestanteAtacante?: number;
+  curacionRealizada?: number;
   efectividad: EtiquetaEfectividad;
   multiplicadorAfinidad: number;
   danoAbsorbido: number;
   estadoAplicado: CodigoEstado | null;
   perdioTurno: CodigoEstado | null;
   esInsignia: boolean;
+  mensajes?: string[];
 }
 
 export interface EfectoFinDeTurno {
@@ -784,46 +921,83 @@ export function resolverRonda(
   // D-3: rival solo actúa primero si su velocidad efectiva es estrictamente mayor
   const rivalActuaPrimero = accionJugador !== null && velRival > velAliada;
 
+  function evaluarControlDeTurno(
+    estados: EstadoActivo[],
+    sujeto: 'Tu criatura' | 'El rival',
+  ): { codigo: CodigoEstado; mensaje: string } | null {
+    if (estados.some((e) => e.codigo === 'PETRIFICACION')) {
+      return {
+        codigo: 'PETRIFICACION',
+        mensaje: `${sujeto} perdió el turno debido a la petrificación.`,
+      };
+    }
+    if (estados.some((e) => e.codigo === 'PARALISIS')) {
+      if (obtenerAleatorio(generador) < 0.25) {
+        return {
+          codigo: 'PARALISIS',
+          mensaje: `${sujeto} no pudo actuar por un espasmo de parálisis.`,
+        };
+      }
+    }
+    if (estados.some((e) => e.codigo === 'ATURDIMIENTO')) {
+      if (obtenerAleatorio(generador) < 0.25) {
+        return {
+          codigo: 'ATURDIMIENTO',
+          mensaje: `${sujeto} quedó aturdida por el impacto y perdió el turno.`,
+        };
+      }
+    }
+    if (estados.some((e) => e.codigo === 'ENREDO')) {
+      if (obtenerAleatorio(generador) < 0.20) {
+        return {
+          codigo: 'ENREDO',
+          mensaje: `${sujeto} no logró liberarse del enredo y perdió el turno.`,
+        };
+      }
+    }
+    if (estados.some((e) => e.codigo === 'MIEDO')) {
+      if (obtenerAleatorio(generador) < 0.20) {
+        return {
+          codigo: 'MIEDO',
+          mensaje: `${sujeto} vaciló presa del miedo y no pudo atacar.`,
+        };
+      }
+    }
+    if (estados.some((e) => e.codigo === 'CEGUERA')) {
+      if (obtenerAleatorio(generador) < 0.25) {
+        return {
+          codigo: 'CEGUERA',
+          mensaje: `${sujeto} falló su ataque por la ceguera.`,
+        };
+      }
+    }
+    return null;
+  }
+
   function ejecutarTurnoJugador() {
     if (accionJugador === null) return;
+    const inicioMensajes = mensajes.length;
     const esInsignia = accionJugador.indiceMovimiento === 3;
     if (esInsignia) jugadorEjecutoInsignia = true;
 
-    // 1. Petrificación
-    if (estadosAliada.some((e) => e.codigo === 'PETRIFICACION')) {
+    const bloqueoTurno = evaluarControlDeTurno(estadosAliada, 'Tu criatura');
+    if (bloqueoTurno) {
+      mensajes.push(bloqueoTurno.mensaje);
       accionJugadorResultado = {
         movimiento: 'Turno perdido',
         danoCausado: 0,
         hpRestanteRival: hpRival,
+        hpRestanteAtacante: hpAliada,
+        curacionRealizada: 0,
         efectividad: 'NEUTRAL',
         multiplicadorAfinidad: 1.0,
         danoAbsorbido: 0,
         estadoAplicado: null,
-        perdioTurno: 'PETRIFICACION',
+        perdioTurno: bloqueoTurno.codigo,
         esInsignia,
+        mensajes: mensajes.slice(inicioMensajes),
       };
-      mensajes.push(`Tu criatura perdió el turno debido a la petrificación.`);
       return;
-    }
-
-    // 2. Parálisis
-    if (estadosAliada.some((e) => e.codigo === 'PARALISIS')) {
-      const tiradaParalisis = obtenerAleatorio(generador);
-      if (tiradaParalisis < 0.25) {
-        accionJugadorResultado = {
-          movimiento: 'Turno perdido',
-          danoCausado: 0,
-          hpRestanteRival: hpRival,
-          efectividad: 'NEUTRAL',
-          multiplicadorAfinidad: 1.0,
-          danoAbsorbido: 0,
-          estadoAplicado: null,
-          perdioTurno: 'PARALISIS',
-          esInsignia,
-        };
-        mensajes.push(`Tu criatura no pudo actuar por un espasmo de parálisis.`);
-        return;
-      }
     }
 
     // Movimiento
@@ -840,8 +1014,13 @@ export function resolverRonda(
     const tiradaVariacion = obtenerAleatorio(generador);
     const factorVariacion = 0.85 + 0.3 * tiradaVariacion;
 
-    // 4. Daño y absorción
-    const multAfinidad = multiplicadorAfinidad(aliada.elemento, rival.elemento);
+    // 4. Daño y absorción (usa el elemento propio del movimiento contra ambas afinidades defensoras)
+    const elementoAtaque = mov.elemento ?? aliada.elemento ?? 'fisico';
+    const multAfinidad = multiplicadorAfinidad(
+      elementoAtaque,
+      rival.elemento,
+      rival.elementoSecundario,
+    );
     const efectividad = etiquetaEfectividad(multAfinidad);
     if (efectividad === 'VENTAJA') golpeJugadorConVentaja = true;
 
@@ -854,6 +1033,7 @@ export function resolverRonda(
     let esDefDown = false;
     let esAtqDown = false;
     let esVelUp = false;
+    let esDistancia = false;
     if (mov.efecto === 'CRITICO') {
       multEfecto = 1.35;
       esCritico = true;
@@ -863,6 +1043,9 @@ export function resolverRonda(
     } else if (mov.efecto === 'EMPUJE') {
       multEfecto = 1.15;
       esEmpuje = true;
+    } else if (mov.efecto === 'DISTANCIA') {
+      multEfecto = 1.15;
+      esDistancia = true;
     } else if (mov.efecto === 'ATQ_UP') {
       multEfecto = 1.20;
       esAtqUp = true;
@@ -877,13 +1060,14 @@ export function resolverRonda(
       esVelUp = true;
     }
 
+    const multMiedoAliada = estadosAliada.some((e) => e.codigo === 'MIEDO') ? 0.8 : 1.0;
     const defEfectivaRival = defensaEfectiva(rival.defensa, estadosRival);
     const danoBase = calcularDano(
       aliada.ataque,
       defEfectivaRival,
       mov.poder,
       aliada.nivel,
-      factorVariacion * multAfinidad * multEfecto,
+      factorVariacion * multAfinidad * multEfecto * multMiedoAliada,
     );
 
     const { danoRestante, danoAbsorbido, estadosActualizados } = absorberConEscudo(
@@ -942,6 +1126,7 @@ export function resolverRonda(
     }
 
     // 6. Mecánicas de Drenaje, Regeneración, Purificación y Aceleración de Agilidad (VEL_UP)
+    let curacionRealizada = 0;
     if (mov.efecto === 'VEL_UP') {
       const resonanciaPrevia = resonanciaAliada;
       resonanciaAliada = Math.min(100, resonanciaAliada + 15);
@@ -956,6 +1141,7 @@ export function resolverRonda(
       const hpPrevioAliada = hpAliada;
       hpAliada = Math.min(aliada.hpMaximo, hpAliada + curacionDrenaje);
       const drenadoReal = hpAliada - hpPrevioAliada;
+      curacionRealizada += drenadoReal;
       if (drenadoReal > 0) {
         mensajes.push(`¡Tu criatura drenó vitalidad y recuperó ${drenadoReal} PV!`);
       }
@@ -964,6 +1150,7 @@ export function resolverRonda(
       const hpPrevioAliada = hpAliada;
       hpAliada = Math.min(aliada.hpMaximo, hpAliada + curacionRegen);
       const curadoReal = hpAliada - hpPrevioAliada;
+      curacionRealizada += curadoReal;
       if (curadoReal > 0) {
         mensajes.push(`¡Tu criatura canalizó energía vital y regeneró ${curadoReal} PV!`);
       }
@@ -977,6 +1164,7 @@ export function resolverRonda(
       const hpPrevioAliada = hpAliada;
       hpAliada = Math.min(aliada.hpMaximo, hpAliada + curacionLuz);
       const curadoLuz = hpAliada - hpPrevioAliada;
+      curacionRealizada += curadoLuz;
       if (curadoLuz > 0) {
         mensajes.push(`¡La luz estelar restauró ${curadoLuz} PV a tu criatura!`);
       }
@@ -984,8 +1172,11 @@ export function resolverRonda(
 
     accionJugadorResultado = {
       movimiento: mov.nombre,
+      elementoMovimiento: elementoAtaque,
       danoCausado: danoBase,
       hpRestanteRival: hpRival,
+      hpRestanteAtacante: hpAliada,
+      curacionRealizada,
       efectividad,
       multiplicadorAfinidad: multAfinidad,
       danoAbsorbido,
@@ -998,11 +1189,14 @@ export function resolverRonda(
     if (esCritico) msg += ` ¡Golpe crítico!`;
     if (esEjecucion) msg += ` ¡Ejecución letal asestada!`;
     if (esEmpuje) msg += ` ¡Impacto de empuje!`;
+    if (esDistancia) msg += ` ¡Disparo preciso a distancia!`;
     if (esAtqUp) msg += ` ¡Poder de ataque incrementado!`;
     if (esDefDown) msg += ` ¡Defensa rival vulnerada!`;
     if (esAtqDown) msg += ` (Ataque con impacto reducido)`;
     if (esVelUp) msg += ` ¡Aceleración de reflejos!`;
-    if (efectividad === 'VENTAJA') msg += ` ¡Fue muy efectivo!`;
+    if (multAfinidad >= 2.0) msg += ` ¡Fue DEVASTADOR (x2.25)!`;
+    else if (efectividad === 'VENTAJA') msg += ` ¡Fue muy efectivo!`;
+    else if (multAfinidad <= 0.6) msg += ` Apenas surtió efecto (x0.56)...`;
     else if (efectividad === 'DESVENTAJA') msg += ` No fue muy efectivo...`;
     if (danoAbsorbido > 0) msg += ` (El escudo absorbió ${danoAbsorbido} de daño)`;
     if (estadoAplicado) {
@@ -1033,44 +1227,29 @@ export function resolverRonda(
       }
     }
     mensajes.push(msg);
+    accionJugadorResultado.mensajes = mensajes.slice(inicioMensajes);
   }
 
   function ejecutarTurnoRival() {
-    // 1. Petrificación
-    if (estadosRival.some((e) => e.codigo === 'PETRIFICACION')) {
+    const inicioMensajes = mensajes.length;
+    const bloqueoTurno = evaluarControlDeTurno(estadosRival, 'El rival');
+    if (bloqueoTurno) {
+      mensajes.push(bloqueoTurno.mensaje);
       accionRivalResultado = {
         movimiento: 'Turno perdido',
         danoCausado: 0,
         hpRestanteRival: hpAliada,
+        hpRestanteAtacante: hpRival,
+        curacionRealizada: 0,
         efectividad: 'NEUTRAL',
         multiplicadorAfinidad: 1.0,
         danoAbsorbido: 0,
         estadoAplicado: null,
-        perdioTurno: 'PETRIFICACION',
+        perdioTurno: bloqueoTurno.codigo,
         esInsignia: false,
+        mensajes: mensajes.slice(inicioMensajes),
       };
-      mensajes.push(`El rival perdió el turno debido a la petrificación.`);
       return;
-    }
-
-    // 2. Parálisis
-    if (estadosRival.some((e) => e.codigo === 'PARALISIS')) {
-      const tiradaParalisis = obtenerAleatorio(generador);
-      if (tiradaParalisis < 0.25) {
-        accionRivalResultado = {
-          movimiento: 'Turno perdido',
-          danoCausado: 0,
-          hpRestanteRival: hpAliada,
-          efectividad: 'NEUTRAL',
-          multiplicadorAfinidad: 1.0,
-          danoAbsorbido: 0,
-          estadoAplicado: null,
-          perdioTurno: 'PARALISIS',
-          esInsignia: false,
-        };
-        mensajes.push(`El rival no pudo actuar por un espasmo de parálisis.`);
-        return;
-      }
     }
 
     // Selección de movimiento: slots 1-3
@@ -1091,8 +1270,13 @@ export function resolverRonda(
     const tiradaVariacion = obtenerAleatorio(generador);
     const factorVariacion = 0.85 + 0.3 * tiradaVariacion;
 
-    // 4. Daño y absorción
-    const multAfinidad = multiplicadorAfinidad(rival.elemento, aliada.elemento);
+    // 4. Daño y absorción (usa el elemento propio del movimiento rival contra ambas afinidades aliadas)
+    const elementoAtaqueRival = mov.elemento ?? rival.elemento ?? 'fisico';
+    const multAfinidad = multiplicadorAfinidad(
+      elementoAtaqueRival,
+      aliada.elemento,
+      aliada.elementoSecundario,
+    );
     const efectividad = etiquetaEfectividad(multAfinidad);
 
     // Modificadores tácticos autoritativos según efecto del movimiento del rival
@@ -1104,6 +1288,7 @@ export function resolverRonda(
     let esDefDown = false;
     let esAtqDown = false;
     let esVelUp = false;
+    let esDistancia = false;
     if (mov.efecto === 'CRITICO') {
       multEfecto = 1.35;
       esCritico = true;
@@ -1113,6 +1298,9 @@ export function resolverRonda(
     } else if (mov.efecto === 'EMPUJE') {
       multEfecto = 1.15;
       esEmpuje = true;
+    } else if (mov.efecto === 'DISTANCIA') {
+      multEfecto = 1.15;
+      esDistancia = true;
     } else if (mov.efecto === 'ATQ_UP') {
       multEfecto = 1.20;
       esAtqUp = true;
@@ -1127,13 +1315,14 @@ export function resolverRonda(
       esVelUp = true;
     }
 
+    const multMiedoRival = estadosRival.some((e) => e.codigo === 'MIEDO') ? 0.8 : 1.0;
     const defEfectivaAliada = defensaEfectiva(aliada.defensa, estadosAliada);
     const danoBase = calcularDano(
       rival.ataque,
       defEfectivaAliada,
       mov.poder,
       rival.nivel,
-      factorVariacion * multAfinidad * multEfecto,
+      factorVariacion * multAfinidad * multEfecto * multMiedoRival,
     );
 
     const { danoRestante, danoAbsorbido, estadosActualizados } = absorberConEscudo(
@@ -1181,6 +1370,7 @@ export function resolverRonda(
     }
 
     // 6. Mecánicas de Drenaje, Regeneración, Purificación y Aceleración de Agilidad del Rival
+    let curacionRealizadaRival = 0;
     if (mov.efecto === 'VEL_UP') {
       mensajes.push(`¡El rival aceleró sus reflejos con agilidad extrema!`);
     } else if (mov.efecto === 'DRENAJE' && danoBase > 0) {
@@ -1188,6 +1378,7 @@ export function resolverRonda(
       const hpPrevioRival = hpRival;
       hpRival = Math.min(rival.hpMaximo, hpRival + curacionDrenaje);
       const drenadoReal = hpRival - hpPrevioRival;
+      curacionRealizadaRival += drenadoReal;
       if (drenadoReal > 0) {
         mensajes.push(`¡El rival drenó vitalidad y recuperó ${drenadoReal} PV!`);
       }
@@ -1196,6 +1387,7 @@ export function resolverRonda(
       const hpPrevioRival = hpRival;
       hpRival = Math.min(rival.hpMaximo, hpRival + curacionRegen);
       const curadoReal = hpRival - hpPrevioRival;
+      curacionRealizadaRival += curadoReal;
       if (curadoReal > 0) {
         mensajes.push(`¡El rival canalizó energía vital y regeneró ${curadoReal} PV!`);
       }
@@ -1206,13 +1398,22 @@ export function resolverRonda(
         mensajes.push(`¡Un resplandor místico purificó todas las aflicciones del rival!`);
       }
       const curacionLuz = Math.max(1, Math.floor(rival.hpMaximo * 0.15));
+      const hpPrevioRival = hpRival;
       hpRival = Math.min(rival.hpMaximo, hpRival + curacionLuz);
+      const curadoLuz = hpRival - hpPrevioRival;
+      curacionRealizadaRival += curadoLuz;
+      if (curadoLuz > 0) {
+        mensajes.push(`¡La luz estelar restauró ${curadoLuz} PV al rival!`);
+      }
     }
 
     accionRivalResultado = {
       movimiento: mov.nombre,
+      elementoMovimiento: elementoAtaqueRival,
       danoCausado: danoBase,
       hpRestanteRival: hpAliada,
+      hpRestanteAtacante: hpRival,
+      curacionRealizada: curacionRealizadaRival,
       efectividad,
       multiplicadorAfinidad: multAfinidad,
       danoAbsorbido,
@@ -1225,11 +1426,14 @@ export function resolverRonda(
     if (esCritico) msg += ` ¡Golpe crítico!`;
     if (esEjecucion) msg += ` ¡Ejecución letal asestada!`;
     if (esEmpuje) msg += ` ¡Impacto de empuje!`;
+    if (esDistancia) msg += ` ¡Disparo preciso a distancia!`;
     if (esAtqUp) msg += ` ¡Poder de ataque incrementado!`;
     if (esDefDown) msg += ` ¡Defensa aliada vulnerada!`;
     if (esAtqDown) msg += ` (Ataque rival con impacto reducido)`;
     if (esVelUp) msg += ` ¡Aceleración de reflejos!`;
-    if (efectividad === 'VENTAJA') msg += ` ¡Fue muy efectivo!`;
+    if (multAfinidad >= 2.0) msg += ` ¡Fue DEVASTADOR (x2.25)!`;
+    else if (efectividad === 'VENTAJA') msg += ` ¡Fue muy efectivo!`;
+    else if (multAfinidad <= 0.6) msg += ` Apenas surtió efecto (x0.56)...`;
     else if (efectividad === 'DESVENTAJA') msg += ` No fue muy efectivo...`;
     if (danoAbsorbido > 0) msg += ` (El escudo absorbió ${danoAbsorbido} de daño)`;
     if (estadoAplicado) {
@@ -1260,6 +1464,7 @@ export function resolverRonda(
       }
     }
     mensajes.push(msg);
+    accionRivalResultado.mensajes = mensajes.slice(inicioMensajes);
   }
 
   if (rivalActuaPrimero) {
@@ -1409,10 +1614,8 @@ export function resolverRonda(
     const restantes = e.turnosRestantes - 1;
     if (restantes > 0) {
       estadosActualizadosAliada.push({ ...e, turnosRestantes: restantes });
-    } else {
-      if (e.codigo === 'PARALISIS' || e.codigo === 'PETRIFICACION') {
-        nuevasInmunidadesAliada.push(e.codigo);
-      }
+    } else if (ESTADOS_CONTROL_CON_INMUNIDAD.has(e.codigo)) {
+      nuevasInmunidadesAliada.push(e.codigo);
     }
   }
 
@@ -1422,10 +1625,8 @@ export function resolverRonda(
     const restantes = e.turnosRestantes - 1;
     if (restantes > 0) {
       estadosActualizadosRival.push({ ...e, turnosRestantes: restantes });
-    } else {
-      if (e.codigo === 'PARALISIS' || e.codigo === 'PETRIFICACION') {
-        nuevasInmunidadesRival.push(e.codigo);
-      }
+    } else if (ESTADOS_CONTROL_CON_INMUNIDAD.has(e.codigo)) {
+      nuevasInmunidadesRival.push(e.codigo);
     }
   }
 
