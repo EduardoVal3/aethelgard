@@ -2,11 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   construirSlotsTacticos,
+  construirSecuenciaRonda,
+  calcularTiemposAccionCombate,
+  TIEMPOS_COMBATE,
   bloquesResonancia,
   describirEstado,
+  describirEfectividadMultiplicador,
   resolverBadgeEfectoMovimiento,
 } from "../src/lib/combate-tactico.ts";
-import { agruparEspeciesPorZona } from "../src/lib/catalogo-historial.ts";
+import {
+  agruparEspeciesPorZona,
+  TRADUCCION_ELEMENTOS,
+  obtenerAfinidadesCriatura,
+} from "../src/lib/catalogo-historial.ts";
 
 const mov = (slot: number, extra = {}) => ({ nombre: `M${slot}`, poder: 10, slot, ...extra });
 const movimientos = [1, 2, 3, 4].map((s) => mov(s));
@@ -123,4 +131,151 @@ test("el catalogo agrupa por zona y marca las legendarias", () => {
   assert.deepEqual(grupos.map((g) => g.zonaId), ["ZON-01", "ZON-05", "ZON-06"]);
   assert.deepEqual(grupos.map((g) => g.legendarias), [0, 1, 1]);
   assert.equal(grupos[1]?.especies[0]?.esLegendaria, true);
+});
+
+test("TRADUCCION_ELEMENTOS y obtenerAfinidadesCriatura soportan las 8 afinidades y doble afinidad (Subfase 10w)", () => {
+  assert.equal(Object.keys(TRADUCCION_ELEMENTOS).length, 8);
+  assert.equal(TRADUCCION_ELEMENTOS.hielo?.nombre, "Hielo");
+  assert.equal(TRADUCCION_ELEMENTOS.rayo?.nombre, "Rayo");
+
+  assert.deepEqual(obtenerAfinidadesCriatura("fuego", "hielo"), ["fuego", "hielo"]);
+  assert.deepEqual(obtenerAfinidadesCriatura("rayo", null, ["rayo", "sombra"]), ["rayo", "sombra"]);
+  assert.deepEqual(obtenerAfinidadesCriatura("agua", "agua"), ["agua"]);
+  assert.deepEqual(obtenerAfinidadesCriatura("desconocido", null), []);
+});
+
+test("describirEfectividadMultiplicador formatea 2.25, 1.5, 1.0, 0.75 y 0.5625 correctamente", () => {
+  const dev = describirEfectividadMultiplicador(2.25, "VENTAJA");
+  assert.equal(dev.esVentaja, true);
+  assert.equal(dev.textoChip, "¡x2.25!");
+  assert.equal(dev.etiquetaImpacto, "¡DEVASTADOR x2.25!");
+
+  const ven = describirEfectividadMultiplicador(1.5, "VENTAJA");
+  assert.equal(ven.esVentaja, true);
+  assert.equal(ven.textoChip, "¡EFICAZ!");
+  assert.equal(ven.etiquetaImpacto, "¡MUY EFICAZ x1.5!");
+
+  const neu = describirEfectividadMultiplicador(1.0, "NEUTRAL");
+  assert.equal(neu.esVentaja, false);
+  assert.equal(neu.esDesventaja, false);
+  assert.equal(neu.textoChip, null);
+
+  const res = describirEfectividadMultiplicador(0.75, "DESVENTAJA");
+  assert.equal(res.esDesventaja, true);
+  assert.equal(res.textoChip, "RESISTIDO");
+
+  const muyRes = describirEfectividadMultiplicador(0.5625, "DESVENTAJA");
+  assert.equal(muyRes.esDesventaja, true);
+  assert.equal(muyRes.textoChip, "RES. x0.56");
+  assert.equal(muyRes.etiquetaImpacto, "MUY RESISTIDO x0.56");
+});
+
+test("construirSecuenciaRonda ordena estrictamente por velocidad del servidor y DoT al final", () => {
+  const accionJugador = {
+    movimiento: "Zarpazo",
+    danoCausado: 15,
+    hpRestanteRival: 35,
+    hpRestanteAtacante: 82,
+    curacionRealizada: 4,
+  };
+  const accionRival = {
+    movimiento: "Mordisco",
+    danoCausado: 22,
+    hpRestanteAliado: 78,
+    hpRestanteAtacante: 50,
+    curacionRealizada: 0,
+  };
+  const dot = [{ objetivo: "RIVAL" as const, codigo: "QUEMADURA" as const, dano: 4, hpRestante: 31 }];
+
+  // Rival más rápido actúa primero, luego jugador y finalmente DoT
+  const seqRivalPrimero = construirSecuenciaRonda({
+    rivalActuoPrimero: true,
+    accionJugador,
+    accionRival,
+    efectosFinDeTurno: dot,
+  });
+  assert.deepEqual(
+    seqRivalPrimero.map((p) => (p.tipo === "DOT" ? "DOT" : `${p.tipo}:${p.esPrimero}`)),
+    ["ACCION_RIVAL:true", "ACCION_JUGADOR:false", "DOT"],
+  );
+
+  // Aliado más rápido o empate actúa primero, luego rival y DoT
+  const seqAliadoPrimero = construirSecuenciaRonda({
+    rivalActuoPrimero: false,
+    accionJugador,
+    accionRival,
+    efectosFinDeTurno: dot,
+  });
+  assert.deepEqual(
+    seqAliadoPrimero.map((p) => (p.tipo === "DOT" ? "DOT" : `${p.tipo}:${p.esPrimero}`)),
+    ["ACCION_JUGADOR:true", "ACCION_RIVAL:false", "DOT"],
+  );
+
+  // Si el primer atacante noquea, el segundo es null y no se agrega a la secuencia
+  const seqKoRivalPrimero = construirSecuenciaRonda({
+    rivalActuoPrimero: true,
+    accionJugador: null,
+    accionRival,
+    efectosFinDeTurno: [],
+  });
+  assert.equal(seqKoRivalPrimero.length, 1);
+  assert.equal(seqKoRivalPrimero[0]?.tipo, "ACCION_RIVAL");
+});
+
+test("calcularTiemposAccionCombate respeta la duracion del VFX, el retraso de barra HP y el margen entre ataques", () => {
+  // Margen claro entre ataques y retraso antes de mover la barra de HP
+  assert.ok(TIEMPOS_COMBATE.margenEntreAtaquesMs >= 800);
+  assert.ok(TIEMPOS_COMBATE.retrasoImpactoHpMs > 0);
+  assert.equal(
+    TIEMPOS_COMBATE.momentoImpactoEmbestidaMs +
+      (TIEMPOS_COMBATE.duracionEmbestidaMs - TIEMPOS_COMBATE.momentoImpactoEmbestidaMs),
+    TIEMPOS_COMBATE.duracionEmbestidaMs,
+  );
+
+  // Ataque cuerpo a cuerpo regular: sin proyectil y fase de impacto >= minimo
+  const melee = calcularTiemposAccionCombate({
+    tieneProyectil: false,
+    sobreLanzador: false,
+    esInsignia: false,
+    duracionImpactoMs: 650,
+  });
+  assert.equal(melee.duracionProyectilMs, null);
+  assert.equal(melee.momentoImpactoEmbestidaMs + melee.recuperacionEmbestidaMs, TIEMPOS_COMBATE.duracionEmbestidaMs);
+  assert.ok(melee.duracionFaseImpactoMs >= TIEMPOS_COMBATE.minimoFaseImpactoMs);
+  assert.ok(melee.duracionFaseImpactoMs >= 650 + TIEMPOS_COMBATE.margenPostVfxMs);
+
+  // Ataque elemental con proyectil y VFX largo: espera la duracion completa del VFX + margen
+  const elemental = calcularTiemposAccionCombate({
+    tieneProyectil: true,
+    sobreLanzador: false,
+    esInsignia: false,
+    esRivalRapidoPrimero: true,
+    duracionImpactoMs: 940,
+  });
+  assert.equal(elemental.duracionProyectilMs, TIEMPOS_COMBATE.duracionProyectilRegularMs);
+  assert.ok(elemental.preparacionMs > melee.preparacionMs);
+  assert.equal(elemental.duracionFaseImpactoMs, 940 + TIEMPOS_COMBATE.margenPostVfxMs);
+
+  // Movimiento Insignia con impacto doble: usa el VFX mas largo
+  const insignia = calcularTiemposAccionCombate({
+    tieneProyectil: true,
+    sobreLanzador: false,
+    esInsignia: true,
+    duracionImpactoMs: 1150,
+    duracionImpactoExtraMs: 1050,
+  });
+  assert.equal(insignia.duracionProyectilMs, TIEMPOS_COMBATE.duracionProyectilInsigniaMs);
+  assert.equal(insignia.preparacionMs, TIEMPOS_COMBATE.preparacionInsigniaMs);
+  assert.equal(insignia.duracionFaseImpactoMs, 1150 + TIEMPOS_COMBATE.margenPostVfxMs);
+
+  // Habilidad sobre lanzador: nunca lanza proyectil y retrasa la actualizacion de HP/estado
+  const soporte = calcularTiemposAccionCombate({
+    tieneProyectil: true,
+    sobreLanzador: true,
+    esInsignia: false,
+    duracionImpactoMs: 920,
+  });
+  assert.equal(soporte.duracionProyectilMs, null);
+  assert.equal(soporte.retrasoHpMs, TIEMPOS_COMBATE.retrasoCanalizacionPropiaMs);
+  assert.equal(soporte.duracionFaseImpactoMs, 920 + TIEMPOS_COMBATE.margenPostVfxMs);
 });
